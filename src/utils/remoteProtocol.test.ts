@@ -1,0 +1,76 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  classifyTouchGesture,
+  isValidRoomCode,
+  normalizeDeviceTilt,
+  normalizeRoomCode,
+  parseRemoteMessage,
+} from './remoteProtocol';
+
+test('room code normalization and validation enforce 6 alphanumeric characters', () => {
+  assert.equal(normalizeRoomCode(' ab-12 cd '), 'AB12CD');
+  assert.equal(isValidRoomCode('AB12CD'), true);
+  assert.equal(isValidRoomCode('abc123'), false);
+  assert.equal(isValidRoomCode('AB12'), false);
+  assert.equal(isValidRoomCode('AB12CD9'), false);
+});
+
+test('parseRemoteMessage validates payloads and clamps bounds safely', () => {
+  const validTilt = parseRemoteMessage(
+    JSON.stringify({ type: 'controller:tilt', roomId: 'k7m9p2', beta: 140, gamma: -15 }),
+  );
+  assert.deepEqual(validTilt, {
+    type: 'controller:tilt',
+    roomId: 'K7M9P2',
+    beta: 90,
+    gamma: -15,
+  });
+
+  const validSwipe = parseRemoteMessage(
+    JSON.stringify({ type: 'controller:swipe', roomId: 'K7M9P2', direction: 'left' }),
+  );
+  assert.deepEqual(validSwipe, {
+    type: 'controller:swipe',
+    roomId: 'K7M9P2',
+    direction: 'left',
+  });
+
+  // Invalid inputs rejected cleanly
+  assert.equal(parseRemoteMessage('not-json'), null);
+  assert.equal(
+    parseRemoteMessage(JSON.stringify({ type: 'controller:tilt', roomId: 'BAD', beta: 10, gamma: 10 })),
+    null,
+  );
+  assert.equal(
+    parseRemoteMessage(JSON.stringify({ type: 'controller:variety', roomId: 'K7M9P2', varietyId: 'unknown' })),
+    null,
+  );
+  assert.equal(
+    parseRemoteMessage(JSON.stringify({ type: 'controller:swipe', roomId: 'K7M9P2', direction: 'diagonal' })),
+    null,
+  );
+});
+
+test('normalizeDeviceTilt applies deadzone, calibration baseline, and smooth bounds', () => {
+  const centered = normalizeDeviceTilt(43, 1, 42, 0);
+  assert.equal(centered.pitchRad, 0);
+  assert.equal(centered.rollRad, 0);
+
+  const tiltedRight = normalizeDeviceTilt(42, 35, 42, 0);
+  assert.equal(tiltedRight.normX, 1);
+  assert.ok(tiltedRight.rollRad > 0.7 && tiltedRight.rollRad <= 0.8);
+
+  const extreme = normalizeDeviceTilt(180, -180, 42, 0);
+  assert.equal(extreme.normX, -1);
+  assert.equal(extreme.normY, 1);
+});
+
+test('classifyTouchGesture distinguishes directional swipes, drags, and taps', () => {
+  assert.deepEqual(classifyTouchGesture(-95, 8, 210), { kind: 'swipe', direction: 'left' });
+  assert.deepEqual(classifyTouchGesture(110, -12, 180), { kind: 'swipe', direction: 'right' });
+  assert.deepEqual(classifyTouchGesture(6, -85, 220), { kind: 'swipe', direction: 'up' });
+  assert.deepEqual(classifyTouchGesture(4, 92, 260), { kind: 'swipe', direction: 'down' });
+  assert.deepEqual(classifyTouchGesture(85, 10, 750), { kind: 'drag' });
+  assert.deepEqual(classifyTouchGesture(3, -4, 90), { kind: 'tap' });
+});

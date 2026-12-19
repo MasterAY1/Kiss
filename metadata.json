@@ -1,0 +1,6 @@
+{
+  "name": "KISS by dKT International — 3D Interactive Experience",
+  "description": "Experience pure smoothness with KISS by dKT International. Explore the 3D interactive collection featuring Classic Red, Ultra Thin, Ribbed & Dotted, and Flavoured & Scented.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
