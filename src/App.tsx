@@ -1,3 +1,4 @@
+import { ShoppingBag } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { CollectionSection } from './components/CollectionSection';
 import { Hero3DStage, type HeroStageBridge } from './components/Hero3DStage';
@@ -8,7 +9,7 @@ import { OrderDrawer } from './components/OrderDrawer';
 import { Reveal } from './components/Reveal';
 import { ScienceSection } from './components/ScienceSection';
 import { SustainabilitySection } from './components/SustainabilitySection';
-import { type VarietyId } from './data/products';
+import { PRODUCTS, type VarietyId } from './data/products';
 import { usePhoneHost } from './hooks/usePhoneHost';
 import {
   computeCartSummary,
@@ -69,10 +70,31 @@ function MainSiteApp() {
   const [giftWrap, setGiftWrap] = useState<GiftWrapOptions>(loadInitialGiftWrap);
   const [orderOpen, setOrderOpen] = useState(false);
   const [remoteModalOpen, setRemoteModalOpen] = useState(false);
+  const [remoteCartNotice, setRemoteCartNotice] = useState<string | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
 
   const stageBridgeRef = useRef<HeroStageBridge | null>(null);
 
-  const phoneHost = usePhoneHost(activeVariety, {
+  const handleAddToCart = (
+    varietyId: VarietyId,
+    packSize: '3-pack' | '12-pack' = '3-pack',
+  ) => {
+    setCartItems((prev) => {
+      const existing = prev.find(
+        (i) => i.varietyId === varietyId && i.packSize === packSize,
+      );
+      if (existing) {
+        return prev.map((i) =>
+          i.varietyId === varietyId && i.packSize === packSize
+            ? { ...i, quantity: i.quantity + 1 }
+            : i,
+        );
+      }
+      return [...prev, { varietyId, packSize, quantity: 1 }];
+    });
+  };
+
+  const phoneHost = usePhoneHost(activeVariety, activePackSize, {
     onTilt: (pitchRad, rollRad, normX, normY) => {
       stageBridgeRef.current?.applyRemoteTilt(pitchRad, rollRad, normX, normY);
     },
@@ -93,11 +115,34 @@ function MainSiteApp() {
     onVariety: (varietyId) => {
       setActiveVariety(varietyId);
     },
+    onPackSize: (packSize) => {
+      setActivePackSize(packSize);
+    },
+    onAddToCart: (varietyId, packSize) => {
+      handleAddToCart(varietyId, packSize);
+      const product = PRODUCTS.find((p) => p.id === varietyId);
+      const packLabel = packSize === '12-pack' ? '12-Pack' : '3-Pack';
+      setRemoteCartNotice(`${product?.name ?? 'KISS'} ${packLabel} added from phone`);
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+      noticeTimerRef.current = window.setTimeout(() => {
+        setRemoteCartNotice(null);
+      }, 3600);
+    },
     onRecenter: () => {
       setPackExploded(false);
       stageBridgeRef.current?.recenterRemote();
     },
   });
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+      }
+    };
+  }, []);
 
   // Persist cart & gift wrap cleanly in localStorage
   useEffect(() => {
@@ -149,25 +194,6 @@ function MainSiteApp() {
   const handleOpenPhoneRemote = () => {
     setRemoteModalOpen(true);
     void phoneHost.startSession();
-  };
-
-  const handleAddToCart = (
-    varietyId: VarietyId,
-    packSize: '3-pack' | '12-pack' = '3-pack',
-  ) => {
-    setCartItems((prev) => {
-      const existing = prev.find(
-        (i) => i.varietyId === varietyId && i.packSize === packSize,
-      );
-      if (existing) {
-        return prev.map((i) =>
-          i.varietyId === varietyId && i.packSize === packSize
-            ? { ...i, quantity: i.quantity + 1 }
-            : i,
-        );
-      }
-      return [...prev, { varietyId, packSize, quantity: 1 }];
-    });
   };
 
   const handleQuickAddAndOpen = (
@@ -223,6 +249,27 @@ function MainSiteApp() {
         onOpenPhoneRemote={handleOpenPhoneRemote}
       />
 
+      {remoteCartNotice && (
+        <div
+          role="status"
+          data-testid="remote-cart-toast"
+          className="fixed top-20 right-5 z-50 flex items-center gap-3 rounded-full border border-[#E0C38A]/55 bg-[#1B050B]/95 px-4 py-2.5 text-xs text-[#FBF6F0] shadow-2xl"
+        >
+          <ShoppingBag className="h-4 w-4 text-[#E0C38A]" />
+          <span>{remoteCartNotice}</span>
+          <button
+            type="button"
+            onClick={() => {
+              setRemoteCartNotice(null);
+              setOrderOpen(true);
+            }}
+            className="rounded-full bg-[#E0C38A] px-3 py-1 text-[10px] font-semibold tracking-[0.12em] uppercase text-[#1D0B05] cursor-pointer"
+          >
+            View Bag
+          </button>
+        </div>
+      )}
+
       <main>
         <Hero3DStage
           activeVariety={activeVariety}
@@ -231,6 +278,7 @@ function MainSiteApp() {
           stageBridgeRef={stageBridgeRef}
           onSelectVariety={setActiveVariety}
           onSelectPackSize={setActivePackSize}
+          onToggleExploded={() => setPackExploded((prev) => !prev)}
           onQuickAdd={handleQuickAddAndOpen}
         />
 

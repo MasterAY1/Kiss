@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   classifyTouchGesture,
+  computeSwipeToCartProgress,
   isValidRoomCode,
   normalizeDeviceTilt,
   normalizeRoomCode,
@@ -36,6 +37,34 @@ test('parseRemoteMessage validates payloads and clamps bounds safely', () => {
     direction: 'left',
   });
 
+  const validCart = parseRemoteMessage(
+    JSON.stringify({
+      type: 'controller:add-to-cart',
+      roomId: 'k7m9p2',
+      varietyId: 'ribbed',
+      packSize: '12-pack',
+    }),
+  );
+  assert.deepEqual(validCart, {
+    type: 'controller:add-to-cart',
+    roomId: 'K7M9P2',
+    varietyId: 'ribbed',
+    packSize: '12-pack',
+  });
+
+  const validPackSize = parseRemoteMessage(
+    JSON.stringify({
+      type: 'controller:pack-size',
+      roomId: 'K7M9P2',
+      packSize: '12-pack',
+    }),
+  );
+  assert.deepEqual(validPackSize, {
+    type: 'controller:pack-size',
+    roomId: 'K7M9P2',
+    packSize: '12-pack',
+  });
+
   // Invalid inputs rejected cleanly
   assert.equal(parseRemoteMessage('not-json'), null);
   assert.equal(
@@ -50,6 +79,17 @@ test('parseRemoteMessage validates payloads and clamps bounds safely', () => {
     parseRemoteMessage(JSON.stringify({ type: 'controller:swipe', roomId: 'K7M9P2', direction: 'diagonal' })),
     null,
   );
+  assert.equal(
+    parseRemoteMessage(JSON.stringify({ type: 'controller:add-to-cart', roomId: 'K7M9P2', varietyId: 'bogus' })),
+    null,
+  );
+});
+
+test('computeSwipeToCartProgress bounds drag progress and detects commit threshold', () => {
+  assert.deepEqual(computeSwipeToCartProgress(-20, 200), { progress: 0, committed: false });
+  assert.deepEqual(computeSwipeToCartProgress(100, 200), { progress: 0.5, committed: false });
+  assert.deepEqual(computeSwipeToCartProgress(150, 200), { progress: 0.75, committed: true });
+  assert.deepEqual(computeSwipeToCartProgress(300, 200), { progress: 1, committed: true });
 });
 
 test('normalizeDeviceTilt applies deadzone, calibration baseline, and smooth bounds', () => {

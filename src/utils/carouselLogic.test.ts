@@ -92,17 +92,17 @@ test('computeCartSummary calculates totals and free shipping threshold accuratel
     { varietyId: 'classic-red', packSize: '3-pack', quantity: 2 },
   ]);
   assert.equal(underThreshold.totalItems, 2);
-  assert.equal(underThreshold.subtotal, 11);
-  assert.equal(underThreshold.shipping, 4.5);
-  assert.equal(underThreshold.total, 15.5);
+  assert.equal(underThreshold.subtotal, 2.0);
+  assert.equal(underThreshold.shipping, 2.5);
+  assert.equal(underThreshold.total, 4.5);
   assert.equal(underThreshold.qualifiesFreeShipping, false);
 
   const overThreshold = computeCartSummary([
-    { varietyId: 'ultra-thin', packSize: '12-pack', quantity: 2 },
+    { varietyId: 'ultra-thin', packSize: '12-pack', quantity: 4 },
   ]);
-  assert.equal(overThreshold.subtotal, 42);
+  assert.equal(overThreshold.subtotal, 18.0);
   assert.equal(overThreshold.shipping, 0);
-  assert.equal(overThreshold.total, 42);
+  assert.equal(overThreshold.total, 18.0);
   assert.equal(overThreshold.qualifiesFreeShipping, true);
 });
 
@@ -140,9 +140,9 @@ test('computeCartSummary applies luxury gift wrap fee only when bag has items', 
     [{ varietyId: 'classic-red', packSize: '3-pack', quantity: 1 }],
     true,
   );
-  assert.equal(singleWithGift.subtotal, 5.5);
-  assert.equal(singleWithGift.giftWrapFee, 6.5);
-  assert.equal(singleWithGift.shipping, 4.5);
-  assert.equal(singleWithGift.total, 16.5);
+  assert.equal(singleWithGift.subtotal, 1.0);
+  assert.equal(singleWithGift.giftWrapFee, 3.0);
+  assert.equal(singleWithGift.shipping, 2.5);
+  assert.equal(singleWithGift.total, 6.5);
 });
 

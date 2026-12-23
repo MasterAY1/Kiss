@@ -6,29 +6,50 @@ export const VALID_VARIETY_IDS = [
 ] as const;
 
 export type RemoteVarietyId = (typeof VALID_VARIETY_IDS)[number];
+export type RemotePackSize = '3-pack' | '12-pack';
 export type SwipeDirection = 'left' | 'right' | 'up' | 'down';
 
 export const ROOM_CODE_REGEX = /^[A-Z0-9]{6}$/;
 export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
 export type RemoteClientMessage =
-  | { type: 'host:join'; roomId: string; activeVariety?: RemoteVarietyId }
+  | {
+      type: 'host:join';
+      roomId: string;
+      activeVariety?: RemoteVarietyId;
+      activePackSize?: RemotePackSize;
+    }
   | { type: 'host:variety'; roomId: string; varietyId: RemoteVarietyId }
+  | { type: 'host:pack-size'; roomId: string; packSize: RemotePackSize }
   | { type: 'controller:join'; roomId: string }
   | { type: 'controller:tilt'; roomId: string; beta: number; gamma: number }
   | { type: 'controller:drag'; roomId: string; dx: number; dy: number }
   | { type: 'controller:swipe'; roomId: string; direction: SwipeDirection }
   | { type: 'controller:variety'; roomId: string; varietyId: RemoteVarietyId }
+  | { type: 'controller:pack-size'; roomId: string; packSize: RemotePackSize }
+  | {
+      type: 'controller:add-to-cart';
+      roomId: string;
+      varietyId: RemoteVarietyId;
+      packSize: RemotePackSize;
+    }
   | { type: 'controller:recenter'; roomId: string };
 
 export type RemoteServerMessage =
   | { type: 'room:ready'; roomId: string; controllerConnected: boolean }
-  | { type: 'controller:joined'; roomId: string; activeVariety: RemoteVarietyId }
+  | {
+      type: 'controller:joined';
+      roomId: string;
+      activeVariety: RemoteVarietyId;
+      activePackSize: RemotePackSize;
+    }
   | { type: 'presence:update'; controllerConnected: boolean; hostConnected: boolean }
   | { type: 'stage:tilt'; beta: number; gamma: number }
   | { type: 'stage:drag'; dx: number; dy: number }
   | { type: 'stage:swipe'; direction: SwipeDirection }
   | { type: 'stage:variety'; varietyId: RemoteVarietyId }
+  | { type: 'stage:pack-size'; packSize: RemotePackSize }
+  | { type: 'stage:add-to-cart'; varietyId: RemoteVarietyId; packSize: RemotePackSize }
   | { type: 'stage:recenter' }
   | { type: 'error'; code: string; message: string };
 
@@ -45,6 +66,10 @@ export function isValidVarietyId(id: unknown): id is RemoteVarietyId {
     typeof id === 'string' &&
     (VALID_VARIETY_IDS as readonly string[]).includes(id)
   );
+}
+
+export function isValidPackSize(size: unknown): size is RemotePackSize {
+  return size === '3-pack' || size === '12-pack';
 }
 
 function clampFinite(value: unknown, min: number, max: number): number | null {
@@ -74,11 +99,18 @@ export function parseRemoteMessage(raw: string): RemoteClientMessage | null {
       const activeVariety = isValidVarietyId(parsed.activeVariety)
         ? parsed.activeVariety
         : undefined;
-      return { type: 'host:join', roomId, activeVariety };
+      const activePackSize = isValidPackSize(parsed.activePackSize)
+        ? parsed.activePackSize
+        : undefined;
+      return { type: 'host:join', roomId, activeVariety, activePackSize };
     }
     case 'host:variety': {
       if (!isValidVarietyId(parsed.varietyId)) return null;
       return { type: 'host:variety', roomId, varietyId: parsed.varietyId };
+    }
+    case 'host:pack-size': {
+      if (!isValidPackSize(parsed.packSize)) return null;
+      return { type: 'host:pack-size', roomId, packSize: parsed.packSize };
     }
     case 'controller:join':
       return { type: 'controller:join', roomId };
@@ -105,11 +137,45 @@ export function parseRemoteMessage(raw: string): RemoteClientMessage | null {
       if (!isValidVarietyId(parsed.varietyId)) return null;
       return { type: 'controller:variety', roomId, varietyId: parsed.varietyId };
     }
+    case 'controller:pack-size': {
+      if (!isValidPackSize(parsed.packSize)) return null;
+      return { type: 'controller:pack-size', roomId, packSize: parsed.packSize };
+    }
+    case 'controller:add-to-cart': {
+      if (!isValidVarietyId(parsed.varietyId)) return null;
+      const packSize: RemotePackSize = isValidPackSize(parsed.packSize)
+        ? parsed.packSize
+        : '3-pack';
+      return {
+        type: 'controller:add-to-cart',
+        roomId,
+        varietyId: parsed.varietyId,
+        packSize,
+      };
+    }
     case 'controller:recenter':
       return { type: 'controller:recenter', roomId };
     default:
       return null;
   }
+}
+
+/**
+ * Computes normalized [0, 1] slider progress and completion state for the mobile Swipe-to-Cart track.
+ */
+export function computeSwipeToCartProgress(
+  deltaX: number,
+  maxTravelPx: number,
+  commitThreshold = 0.72,
+): { progress: number; committed: boolean } {
+  if (!Number.isFinite(deltaX) || !Number.isFinite(maxTravelPx) || maxTravelPx <= 0) {
+    return { progress: 0, committed: false };
+  }
+  const progress = Math.max(0, Math.min(1, deltaX / maxTravelPx));
+  return {
+    progress,
+    committed: progress >= commitThreshold,
+  };
 }
 
 /**

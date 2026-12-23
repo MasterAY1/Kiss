@@ -83,7 +83,7 @@ export function SustainabilitySection({ onOpenOrder }: SustainabilitySectionProp
                 </h3>
                 <p className="mt-1.5 text-sm text-[#F5EFE6]/72">
                   Every online order ships in an unmarked recyclable kraft box with no brand names
-                  on the outside. Free shipping on orders over $25.
+                  on the outside. Free shipping on orders over $15.
                 </p>
               </div>
             </div>

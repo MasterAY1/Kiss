@@ -170,7 +170,7 @@ export function OrderDrawer({
               {step === 'confirmed' && 'Order Confirmed'}
             </h2>
             <p className="mt-0.5 text-xs text-[#F5EFE6]/60">
-              Plain unbranded outer box · Free shipping over $25
+              Plain unbranded outer box · Free shipping over $15
             </p>
           </div>
           <button

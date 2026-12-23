@@ -53,8 +53,8 @@ export const PRODUCTS: ProductVariety[] = [
     boxHeadline: 'As smooth as silk,',
     boxSubtitle: 'with a soft natural feel',
     packCountLabel: '3 condoms to increase pleasure and protection',
-    price3Pack: 5.5,
-    price12Pack: 18.0,
+    price3Pack: 1.0,
+    price12Pack: 3.5,
     palette: {
       primaryHex: '#940A18',
       secondaryHex: '#4E030A',
@@ -95,8 +95,8 @@ export const PRODUCTS: ProductVariety[] = [
     boxHeadline: 'Ultra Thin',
     boxSubtitle: 'Barely there, maximum sensitivity',
     packCountLabel: '3 condoms to increase pleasure and protection',
-    price3Pack: 6.5,
-    price12Pack: 21.0,
+    price3Pack: 1.25,
+    price12Pack: 4.5,
     palette: {
       primaryHex: '#D0B172',
       secondaryHex: '#916F32',
@@ -137,8 +137,8 @@ export const PRODUCTS: ProductVariety[] = [
     boxHeadline: 'Ribbed & Dotted',
     boxSubtitle: 'For intensified pleasure & sensation',
     packCountLabel: '3 condoms to increase pleasure and protection',
-    price3Pack: 6.5,
-    price12Pack: 21.0,
+    price3Pack: 1.25,
+    price12Pack: 4.5,
     palette: {
       primaryHex: '#132A60',
       secondaryHex: '#071232',
@@ -179,8 +179,8 @@ export const PRODUCTS: ProductVariety[] = [
     boxHeadline: 'Scented & Flavoured',
     boxSubtitle: 'Playful intimacy, natural feel',
     packCountLabel: '3 condoms to increase pleasure and protection',
-    price3Pack: 6.0,
-    price12Pack: 19.5,
+    price3Pack: 1.15,
+    price12Pack: 4.0,
     palette: {
       primaryHex: '#6D114D',
       secondaryHex: '#350526',

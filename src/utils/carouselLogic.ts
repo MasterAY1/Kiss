@@ -60,7 +60,7 @@ export interface GiftWrapOptions {
   note: string;
 }
 
-export const LUXURY_GIFT_WRAP_FEE = 6.5;
+export const LUXURY_GIFT_WRAP_FEE = 3.0;
 export const MAX_GIFT_RECIPIENT_LEN = 40;
 export const MAX_GIFT_NOTE_LEN = 120;
 
@@ -211,20 +211,58 @@ export function computeSlotTransforms(
 
     const base = cascadeBase[i];
     const fanSpreadBoost = layoutMode === 'fan' ? (i - 1.5) * 0.22 : 0;
-    const explodeBackoff = !isHero && exploded ? -0.55 : 0;
-    const activeZ = isHero ? Math.max(base.z + 0.24, 0.94) : base.z + explodeBackoff;
-    const activeScale = isHero ? Math.max(base.scale + 0.06, 1.06) : base.scale * (exploded ? 0.92 : 1);
+
+    if (exploded) {
+      if (isHero) {
+        transforms.push({
+          x: 0.48,
+          y: -0.32,
+          z: 1.52,
+          rotX: 0.09,
+          rotY: 0.14,
+          rotZ: 0.03,
+          scale: 1.04,
+          lidOpenAngle: 1.84,
+          foilSpread: 1.15,
+          isHero: true,
+        });
+      } else {
+        const isLeftFlank = base.x < 0.48;
+        const awayOffset = isLeftFlank ? -0.68 : base.x < 1.6 ? 0.96 : 0.56;
+        transforms.push({
+          x: base.x + awayOffset + fanSpreadBoost,
+          y: isLeftFlank ? 0.34 : base.y * 0.72,
+          z: isLeftFlank ? base.z - 1.78 : base.z - 1.28,
+          rotX: base.rotX,
+          rotY: base.rotY,
+          rotZ: base.rotZ,
+          scale: base.scale * (isLeftFlank ? 0.7 : 0.78),
+          lidOpenAngle: 0,
+          foilSpread: 0.72,
+          isHero: false,
+        });
+      }
+      continue;
+    }
+
+    const nonHeroStepBack = !isHero ? -0.26 : 0;
+    const activeZ = isHero
+      ? Math.max(base.z + 0.38, 1.08)
+      : base.z + nonHeroStepBack;
+    const activeScale = isHero
+      ? Math.max(base.scale + 0.07, 1.07)
+      : base.scale * 0.96;
 
     transforms.push({
       x: base.x + fanSpreadBoost,
       y: base.y + (isHero ? 0.06 : 0),
       z: activeZ,
-      rotX: base.rotX + (isHero && exploded ? 0.06 : 0),
+      rotX: base.rotX,
       rotY: base.rotY,
-      rotZ: isHero && exploded ? base.rotZ * 0.35 : base.rotZ,
+      rotZ: base.rotZ,
       scale: activeScale,
-      lidOpenAngle: isHero && exploded ? 1.52 : 0,
-      foilSpread: isHero && exploded ? 1.15 : 0.78,
+      lidOpenAngle: 0,
+      foilSpread: 0.78,
       isHero,
     });
   }
@@ -252,7 +290,7 @@ export function computeDualPackOffsets(
       rotY: 0,
       rotZ: 0,
       scale: is12Primary ? 0.001 : 1.0,
-      lidOpenAngle: !is12Primary && exploded ? 1.5 : 0,
+      lidOpenAngle: !is12Primary && exploded ? 1.82 : 0,
       isPrimary: !is12Primary,
     },
     pack12: {
@@ -263,7 +301,7 @@ export function computeDualPackOffsets(
       rotY: 0,
       rotZ: 0,
       scale: is12Primary ? 0.92 : 0.001,
-      lidOpenAngle: is12Primary && exploded ? 1.54 : 0,
+      lidOpenAngle: is12Primary && exploded ? 1.85 : 0,
       isPrimary: is12Primary,
     },
   };
@@ -318,12 +356,12 @@ export function computeCameraTarget(
   }
   if (exploded) {
     return {
-      x: 0.12,
-      y: 0.12,
-      z: 8.65,
-      lookX: 0.44,
-      lookY: 0.02,
-      fov: 36,
+      x: 0.24,
+      y: 0.14,
+      z: 8.05,
+      lookX: 0.36,
+      lookY: -0.02,
+      fov: 35,
     };
   }
   return {
@@ -378,8 +416,8 @@ export function computeCartSummary(
 
   const roundedSubtotal = Math.round(subtotal * 100) / 100;
   const giftWrapFee = totalItems > 0 && giftWrapEnabled ? LUXURY_GIFT_WRAP_FEE : 0;
-  const qualifiesFreeShipping = roundedSubtotal >= 25 || totalItems === 0;
-  const shipping = qualifiesFreeShipping ? 0 : 4.5;
+  const qualifiesFreeShipping = roundedSubtotal >= 15 || totalItems === 0;
+  const shipping = qualifiesFreeShipping ? 0 : 2.5;
   const total = Math.round((roundedSubtotal + giftWrapFee + shipping) * 100) / 100;
 
   return {

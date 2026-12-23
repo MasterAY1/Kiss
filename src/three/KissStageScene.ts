@@ -206,11 +206,105 @@ function buildSilkRibbon(
 }
 
 /**
- * Builds a pillow-puffed square foil wrapper geometry with subtle edge crimp thickness.
+ * Builds a physical beveled folded-paperboard carton geometry that preserves all 6 BoxGeometry
+ * material groups (front/back/left/right/top/bottom) and exact [0,1] face UVs while giving every
+ * folded edge and corner a realistic light-catching radius.
+ */
+function buildBeveledCartonGeometry(
+  width: number,
+  height: number,
+  depth: number,
+  bevelRadius = 0.022,
+): THREE.BufferGeometry {
+  const geom = new THREE.BoxGeometry(width, height, depth, 14, 16, 6);
+  const pos = geom.attributes.position as THREE.BufferAttribute;
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const hd = depth * 0.5;
+  const r = Math.min(bevelRadius, hw * 0.25, hh * 0.25, hd * 0.35);
+  const iw = hw - r;
+  const ih = hh - r;
+  const id = hd - r;
+
+  // Cluster boundary edge loops tightly around the bevel zone so the interior 96% of every face
+  // stays strictly planar (preventing vertex normal bleed / milky top-edge washout) while the
+  // outer 0.022 folded paperboard edges catch crisp studio rim highlights.
+  const clusterAxis = (val: number, half: number, inner: number): number => {
+    const absV = Math.abs(val);
+    if (absV < 1e-6) return 0;
+    const u = Math.min(1, absV / half);
+    const s = Math.sign(val);
+    if (u >= 0.999) return s * half;
+    if (u >= 0.85) {
+      // Map the penultimate ring tightly onto the bevel shoulder
+      const localT = (u - 0.85) / 0.15;
+      return s * (inner + localT * r * 0.45);
+    }
+    return s * (u / 0.85) * (inner - r * 0.08);
+  };
+
+  const uv = geom.attributes.uv as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const origX = pos.getX(i);
+    const origY = pos.getY(i);
+    const origZ = pos.getZ(i);
+
+    const x = clusterAxis(origX, hw, iw);
+    const y = clusterAxis(origY, hh, ih);
+    const z = clusterAxis(origZ, hd, id);
+
+    const cx = Math.max(-iw, Math.min(iw, x));
+    const cy = Math.max(-ih, Math.min(ih, y));
+    const cz = Math.max(-id, Math.min(id, z));
+
+    const dx = x - cx;
+    const dy = y - cy;
+    const dz = z - cz;
+    const len = Math.hypot(dx, dy, dz);
+
+    let fx = x;
+    let fy = y;
+    let fz = z;
+    if (len > 1e-6) {
+      const scale = r / len;
+      fx = cx + dx * scale;
+      fy = cy + dy * scale;
+      fz = cz + dz * scale;
+    }
+    pos.setXYZ(i, fx, fy, fz);
+
+    // Keep UVs locked to actual planar projection so clustered edge loops never crop print margins
+    const absOX = Math.abs(origX) / hw;
+    const absOY = Math.abs(origY) / hh;
+    const absOZ = Math.abs(origZ) / hd;
+    if (absOZ >= absOX && absOZ >= absOY) {
+      const u = origZ >= 0 ? fx / width + 0.5 : 0.5 - fx / width;
+      const v = fy / height + 0.5;
+      uv.setXY(i, u, v);
+    } else if (absOX >= absOY) {
+      const u = origX >= 0 ? 0.5 - fz / depth : fz / depth + 0.5;
+      const v = fy / height + 0.5;
+      uv.setXY(i, u, v);
+    } else {
+      const u = fx / width + 0.5;
+      const v = origY >= 0 ? 0.5 - fz / depth : fz / depth + 0.5;
+      uv.setXY(i, u, v);
+    }
+  }
+
+  uv.needsUpdate = true;
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/**
+ * Builds a photorealistic thin, crisp laminated aluminum foil packet with fine pharmaceutical
+ * micro-serrated (pinked) tear edges, flat heat-sealed borders, side V tear notches, subtle
+ * circular rolled-condom contour, and sharp metallic tension crinkles.
  */
 function buildFoilPouchGeometry(size: number): THREE.BufferGeometry {
-  const seg = 16;
-  const geom = new THREE.BoxGeometry(size, size, 0.025, seg, seg, 1);
+  const seg = 56;
+  const geom = new THREE.BoxGeometry(size, size, 0.004, seg, seg, 1);
   const pos = geom.attributes.position as THREE.BufferAttribute;
   const half = size * 0.5;
 
@@ -221,16 +315,35 @@ function buildFoilPouchGeometry(size: number): THREE.BufferGeometry {
 
     const nx = x / half;
     const ny = y / half;
+    const maxAxis = Math.max(Math.abs(nx), Math.abs(ny));
     const radial = Math.sqrt(nx * nx + ny * ny);
-    // Smooth pillow puff inside the heat-seal margin
-    const puff = Math.max(0, 1 - radial * 1.08);
-    const puffHeight = puff * puff * 0.085;
     const signZ = z >= 0 ? 1 : -1;
 
-    // Slight serrated edge ruffle at top & bottom edges
-    const edgeSerration =
-      Math.abs(ny) > 0.94 ? Math.sin(nx * 36) * 0.008 : 0;
+    // Flat crisp crimped margins outside 0.78; thin taut laminated aluminum pocket inside
+    const borderMask = Math.max(0, Math.min(1, (0.81 - maxAxis) / 0.18));
+    const smoothMask = borderMask * borderMask * (3 - 2 * borderMask);
 
+    // Subtle flat air cushion + restrained circular rolled-condom rim contour + crisp foil creases
+    const dome = Math.max(0, 1 - radial * 0.92);
+    const ringBulge = Math.exp(-Math.pow((radial - 0.48) / 0.11, 2)) * 0.0062;
+    const crinkle =
+      (Math.sin(nx * 11.0 + ny * 7.5) * 0.0022 +
+        Math.cos(nx * 17.5 - ny * 13.0) * 0.0014 +
+        Math.sin((nx * nx - ny * ny) * 9.0) * 0.0011) *
+      smoothMask;
+    const puffHeight = (dome * dome * 0.0125 + ringBulge) * smoothMask + crinkle;
+
+    // Fine realistic pharmaceutical micro-serrated (pinked) tear teeth along top & bottom edges
+    const colIndex = Math.round(((nx + 1) * 0.5) * seg);
+    const toothSign = colIndex % 2 === 0 ? 1 : -1;
+    const edgeSerration = Math.abs(ny) > 0.97 ? toothSign * 0.0052 : 0;
+
+    // Authentic V-shaped easy-tear notch cut into upper left & right crimped margins
+    const notchDist = Math.abs(ny - 0.52);
+    const notchDepth =
+      Math.abs(nx) > 0.95 && notchDist < 0.065 ? (1 - notchDist / 0.065) * 0.018 : 0;
+
+    pos.setX(i, x - Math.sign(nx) * notchDepth);
     pos.setZ(i, z + signZ * puffHeight);
     pos.setY(i, y + Math.sign(ny) * edgeSerration);
   }
@@ -240,67 +353,293 @@ function buildFoilPouchGeometry(size: number): THREE.BufferGeometry {
 }
 
 /**
- * Builds the silky translucent inner latex sheath & rounded reservoir tip inside a rolled condom ring.
+ * Builds an anatomically accurate, sleek tightly-wound natural rubber latex rolled rim
+ * (~5.5mm rolled bead cross-section on a ~37mm rolled ring) with micro-spiral rubber layers.
  */
-function buildCondomMembraneGeometry(): THREE.LatheGeometry {
-  const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, 0.145),
-    new THREE.Vector2(0.028, 0.14),
-    new THREE.Vector2(0.052, 0.115),
-    new THREE.Vector2(0.06, 0.06),
-    new THREE.Vector2(0.088, 0.015),
-    new THREE.Vector2(0.155, -0.022),
-    new THREE.Vector2(0.245, -0.028),
-    new THREE.Vector2(0.305, 0.0),
-  ];
-  const geom = new THREE.LatheGeometry(pts, 36);
+function buildRolledLatexRingGeometry(): THREE.BufferGeometry {
+  const majorR = 0.275;
+  const minorR = 0.039;
+  const geom = new THREE.TorusGeometry(majorR, minorR, 32, 72);
+  const pos = geom.attributes.position as THREE.BufferAttribute;
+
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const radial = Math.hypot(x, y);
+    if (radial < 1e-5) continue;
+    const nx = x / radial;
+    const ny = y / radial;
+    const theta = Math.atan2(y, x);
+    const dx = radial - majorR;
+    const tubeAngle = Math.atan2(z, dx);
+    // Fine multi-layer rolled rubber spiral grooves + subtle organic hand-rolled roundness
+    const layerRidge = Math.sin(tubeAngle * 11.0 + theta * 2.0) * 0.0014;
+    const organicWave = Math.sin(theta * 3.0 + 0.7) * 0.0022;
+    const newRadial = majorR + organicWave + dx + Math.cos(tubeAngle) * layerRidge;
+    const newZ = (z + Math.sin(tubeAngle) * layerRidge) * 0.84;
+    pos.setXYZ(i, nx * newRadial, ny * newRadial, newZ);
+  }
+
   geom.computeVertexNormals();
   return geom;
 }
 
 /**
- * Builds a complete sculpted translucent 3D rolled condom (plump rolled latex rim + silky
- * translucent inner membrane + reservoir tip + optional tactile micro-ribs & dots).
+ * Builds the ultra-thin wet translucent inner latex film & compact, softly rounded reservoir
+ * (nipple) tip with subtle organic radial silicone-tension micro-ripples.
+ */
+function buildCondomMembraneGeometry(withRibs = false): THREE.LatheGeometry {
+  const rawPts: [number, number][] = [
+    [0.0, 0.122],
+    [0.014, 0.12],
+    [0.028, 0.114],
+    [0.039, 0.102],
+    [0.044, 0.084],
+    [0.044, 0.064],
+    [0.048, 0.044],
+    [0.062, 0.024],
+    [0.088, 0.004],
+    [0.122, -0.01],
+    [0.158, -0.016],
+    [0.194, -0.015],
+    [0.228, -0.009],
+    [0.256, -0.002],
+    [0.273, 0.003],
+  ];
+
+  const pts = rawPts.map(([r, y]) => {
+    const ribBoost =
+      withRibs && r >= 0.088 && r <= 0.23
+        ? Math.sin(((r - 0.088) / 0.142) * Math.PI * 6.0) * 0.0055
+        : 0;
+    return new THREE.Vector2(r, y + ribBoost);
+  });
+
+  const geom = new THREE.LatheGeometry(pts, 56);
+  const pos = geom.attributes.position as THREE.BufferAttribute;
+
+  // Add subtle organic radial silicone-tension micro-ripples across the stretched thin film
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const r = Math.hypot(x, z);
+    if (r > 0.065 && r < 0.25) {
+      const theta = Math.atan2(z, x);
+      const mask = Math.sin(((r - 0.065) / 0.185) * Math.PI);
+      const ripple =
+        (Math.sin(theta * 5.0 + r * 16.0) * 0.0038 +
+          Math.cos(theta * 9.0 - r * 11.0) * 0.0018) *
+        mask;
+      pos.setY(i, y + ripple);
+    }
+  }
+
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/**
+ * Enhances a MeshPhysicalMaterial with physically inspired Fresnel optical edge thickening,
+ * warm natural rubber subsurface scattering, and razor-sharp dual-lobe wet silicone specular
+ * highlights so thin stretched latex looks genuinely sheer, elastic, and lubricated.
+ */
+function enhanceTranslucentLatexMaterial(
+  mat: THREE.MeshPhysicalMaterial,
+  opts: {
+    cacheKey: string;
+    isRim: boolean;
+    sssColorHex: string;
+    baseAlphaMin: number;
+    fresnelAlphaBoost: number;
+    specStrength: number;
+  },
+): void {
+  const sssCol = new THREE.Color(opts.sssColorHex);
+  mat.customProgramCacheKey = () => opts.cacheKey;
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uLatexSssColor = { value: sssCol };
+    shader.uniforms.uLatexBaseMin = { value: opts.baseAlphaMin };
+    shader.uniforms.uLatexFresnelBoost = { value: opts.fresnelAlphaBoost };
+    shader.uniforms.uLatexSpecStrength = { value: opts.specStrength };
+    shader.uniforms.uLatexIsRim = { value: opts.isRim ? 1.0 : 0.0 };
+
+    shader.fragmentShader =
+      `
+      uniform vec3 uLatexSssColor;
+      uniform float uLatexBaseMin;
+      uniform float uLatexFresnelBoost;
+      uniform float uLatexSpecStrength;
+      uniform float uLatexIsRim;
+      ` + shader.fragmentShader;
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
+      vec3 latexN = normalize( normal );
+      vec3 latexV = normalize( vViewPosition );
+      float latexNdv = clamp( abs( dot( latexN, latexV ) ), 0.0, 1.0 );
+      float latexFresnel = pow( 1.0 - latexNdv, uLatexIsRim > 0.5 ? 1.85 : 2.1 );
+
+      // Dual-lobe studio softbox wet-silicone lubricant specular highlights (razor-sharp liquid glint + soft streak)
+      vec3 keyL = normalize( vec3( -0.44, 0.68, 0.59 ) );
+      vec3 rimL = normalize( vec3( 0.62, 0.54, -0.57 ) );
+      vec3 hKey = normalize( keyL + latexV );
+      vec3 hRim = normalize( rimL + latexV );
+      float wetPinpoint = pow( max( abs( dot( latexN, hKey ) ), 0.0 ), 210.0 ) * 1.18;
+      float wetStreak = pow( max( abs( dot( latexN, hKey ) ), 0.0 ), 46.0 ) * 0.36;
+      float wetSpecRim = pow( max( abs( dot( latexN, hRim ) ), 0.0 ), 54.0 ) * 0.56;
+      float wetGlint = ( wetPinpoint + wetStreak + wetSpecRim ) * uLatexSpecStrength;
+
+      // Natural rubber optical depth: dense rolled bead absorbs subtle warm honey-amber tone inside,
+      // while curved grazing silhouettes glow with warm subsurface translucency
+      float coreWeight = uLatexIsRim * ( 1.0 - latexFresnel ) * 0.24;
+      outgoingLight = mix( outgoingLight, outgoingLight * ( uLatexSssColor * 1.08 ), coreWeight );
+      vec3 sssGlow = uLatexSssColor * latexFresnel * ( uLatexIsRim > 0.5 ? 0.32 : 0.26 );
+      outgoingLight += sssGlow + vec3( 1.0, 0.995, 0.98 ) * wetGlint;
+
+      // View-dependent translucency: sheer crystal-wet face-on, creamy pearlescent latex at grazing curves
+      float opticalAlpha = clamp(
+        max( uLatexBaseMin, diffuseColor.a ) + latexFresnel * uLatexFresnelBoost + wetPinpoint * 0.62,
+        0.08,
+        uLatexIsRim > 0.5 ? 0.94 : 0.91
+      );
+      diffuseColor.a = opticalAlpha;
+
+      #include <opaque_fragment>
+      `,
+    );
+  };
+}
+
+/**
+ * Generates a soft fibrous uncoated recycled paperboard texture for inner carton flaps & fold creases.
+ */
+function createUncoatedPaperboardTexture(): THREE.CanvasTexture {
+  const w = 512;
+  const h = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0.0, '#DDD4C6');
+  grad.addColorStop(0.14, '#EAE3D7');
+  grad.addColorStop(0.74, '#E5DDD0');
+  grad.addColorStop(0.92, '#CFC4B3');
+  grad.addColorStop(1.0, '#B5A894');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle horizontal die-cut fold score crease near the lid hinge
+  ctx.strokeStyle = 'rgba(72, 58, 42, 0.16)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.86);
+  ctx.lineTo(w, h * 0.86);
+  ctx.stroke();
+
+  // Micro recycled paper pulp fiber flecks
+  for (let i = 0; i < 650; i++) {
+    const s1 = Math.sin(i * 12.9898) * 43758.5453;
+    const s2 = Math.sin(i * 78.233) * 43758.5453;
+    const x = (s1 - Math.floor(s1)) * w;
+    const y = (s2 - Math.floor(s2)) * h;
+    ctx.fillStyle = i % 3 === 0 ? 'rgba(95, 80, 62, 0.08)' : 'rgba(255, 252, 246, 0.1)';
+    ctx.fillRect(x, y, 2.2, 1.2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Generates a soft dark contact-shadow disc texture placed behind unwrapped condoms so they ground
+ * physically against the metallic foil wrapper behind them.
+ */
+function createCondomContactShadowTexture(): THREE.CanvasTexture {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const g = ctx.createRadialGradient(
+    size * 0.5,
+    size * 0.5,
+    size * 0.08,
+    size * 0.5,
+    size * 0.5,
+    size * 0.48,
+  );
+  g.addColorStop(0.0, 'rgba(6, 2, 4, 0.24)');
+  g.addColorStop(0.55, 'rgba(6, 2, 4, 0.36)');
+  g.addColorStop(0.82, 'rgba(6, 2, 4, 0.14)');
+  g.addColorStop(1.0, 'rgba(6, 2, 4, 0.0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Builds a photorealistic sculpted translucent 3D rolled natural latex condom:
+ * plump spiral-rolled latex bead + glistening wet silicone inner meniscus + sheer stretched
+ * latex dome + rounded reservoir (nipple) tip + soft studio contact shadow + tactile micro-beads.
  */
 function buildSculptedCondom(
   rimGeom: THREE.BufferGeometry,
   membraneGeom: THREE.BufferGeometry,
-  ribRingGeom: THREE.BufferGeometry,
+  meniscusGeom: THREE.BufferGeometry,
   dotGeom: THREE.BufferGeometry,
+  shadowGeom: THREE.BufferGeometry,
   rimMat: THREE.Material,
   membraneMat: THREE.Material,
+  meniscusMat: THREE.Material,
+  shadowMat: THREE.Material,
   hasTactileDots: boolean,
 ): THREE.Group {
   const group = new THREE.Group();
 
-  // Plump rolled outer latex rim (lying in XZ plane so Y points up through reservoir tip)
+  // Soft studio contact shadow grounding the unwrapped condom against the foil behind it
+  const contactShadow = new THREE.Mesh(shadowGeom, shadowMat);
+  contactShadow.rotation.x = -Math.PI * 0.5;
+  contactShadow.position.set(0.02, -0.048, 0.02);
+  group.add(contactShadow);
+
+  // Plump rolled outer latex rim (lying in XZ plane so Y points cleanly up through reservoir tip)
   const rim = new THREE.Mesh(rimGeom, rimMat);
   rim.rotation.x = Math.PI * 0.5;
   group.add(rim);
 
-  // Translucent latex dome + central reservoir tip
+  // Thin wet silicone meniscus pooling softly in the inner crease of the rolled ring
+  const meniscus = new THREE.Mesh(meniscusGeom, meniscusMat);
+  meniscus.rotation.x = Math.PI * 0.5;
+  meniscus.position.y = 0.004;
+  group.add(meniscus);
+
+  // Sheer glistening latex dome + rounded cylindrical reservoir tip
   const membrane = new THREE.Mesh(membraneGeom, membraneMat);
   group.add(membrane);
 
-  // Subtle sculpted concentric ribs & raised dots for Ribbed & Dotted variety
+  // Delicate translucent molded silicone micro-beads for Ribbed & Dotted (never chunky opaque balls)
   if (hasTactileDots) {
-    const rib1 = new THREE.Mesh(ribRingGeom, rimMat);
-    rib1.rotation.x = Math.PI * 0.5;
-    rib1.position.y = -0.012;
-    rib1.scale.setScalar(0.68);
-    group.add(rib1);
-
-    const rib2 = new THREE.Mesh(ribRingGeom, rimMat);
-    rib2.rotation.x = Math.PI * 0.5;
-    rib2.position.y = 0.006;
-    rib2.scale.setScalar(0.45);
-    group.add(rib2);
-
-    for (let i = 0; i < 12; i++) {
-      const a = (i / 12) * Math.PI * 2;
-      const dot = new THREE.Mesh(dotGeom, rimMat);
-      dot.position.set(Math.cos(a) * 0.21, -0.012, Math.sin(a) * 0.21);
-      group.add(dot);
+    const rings: { radius: number; y: number; count: number }[] = [
+      { radius: 0.185, y: -0.018, count: 18 },
+      { radius: 0.128, y: -0.006, count: 14 },
+    ];
+    for (const ring of rings) {
+      for (let i = 0; i < ring.count; i++) {
+        const a = (i / ring.count) * Math.PI * 2;
+        const dot = new THREE.Mesh(dotGeom, meniscusMat);
+        dot.position.set(Math.cos(a) * ring.radius, ring.y, Math.sin(a) * ring.radius);
+        dot.scale.set(1.0, 0.65, 1.0);
+        group.add(dot);
+      }
     }
   }
 
@@ -402,6 +741,7 @@ export class KissStageScene {
 
   private packs: PackRig[] = [];
   private interactables: THREE.Object3D[] = [];
+  private sharedTextures: THREE.Texture[] = [];
   private ribbons: AnimatedRibbon[] = [];
   private glassArcs: THREE.Group[] = [];
   private pearlsMesh!: THREE.InstancedMesh;
@@ -423,6 +763,13 @@ export class KissStageScene {
   private pointerWorldVelY = 0;
 
   private bgColor = new THREE.Color('#140307');
+  private hemiLight!: THREE.HemisphereLight;
+  private accentFillLeft!: THREE.PointLight;
+  private accentFillRight!: THREE.PointLight;
+  private rimLight!: THREE.DirectionalLight;
+  private targetLightLeft = new THREE.Color('#b8162a');
+  private targetLightRight = new THREE.Color('#e6c88b');
+  private targetHemiGround = new THREE.Color('#24050c');
   private lastTickMs = 0;
   private elapsed = 0;
   private frameId = 0;
@@ -491,7 +838,7 @@ export class KissStageScene {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 0.98;
+    this.renderer.toneMappingExposure = 1.02;
     this.renderer.setPixelRatio(
       this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2),
     );
@@ -512,6 +859,7 @@ export class KissStageScene {
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.58;
     pmrem.dispose();
 
     // Camera
@@ -579,13 +927,13 @@ export class KissStageScene {
   }
 
   private setupLighting(): void {
-    // Rich dark studio hemisphere light so all 4 jewel-toned cartons stay deeply saturated
-    const hemi = new THREE.HemisphereLight(0xffe8dc, 0x120618, 0.34);
-    this.scene.add(hemi);
+    // Rich studio hemisphere fill that subtly shifts ground bounce color with each variety
+    this.hemiLight = new THREE.HemisphereLight(0xfff1e4, 0x24050c, 0.56);
+    this.scene.add(this.hemiLight);
 
-    // Sculpted champagne studio key directional light angled to avoid washing out carton fronts
-    const keyLight = new THREE.DirectionalLight(0xfff0d4, 1.18);
-    keyLight.position.set(-4.8, 5.4, 5.2);
+    // Sculpted commercial studio key light angled to catch beveled paperboard edges & foil emboss
+    const keyLight = new THREE.DirectionalLight(0xfff4e0, 1.65);
+    keyLight.position.set(-4.2, 5.2, 6.4);
     if (!this.isSoftwareGl) {
       keyLight.castShadow = true;
       keyLight.shadow.mapSize.set(1024, 1024);
@@ -600,31 +948,35 @@ export class KissStageScene {
     }
     this.scene.add(keyLight);
 
-    // Golden rim backlight from top-right to sculpt silk ribbons & metallic foils
-    const rimLight = new THREE.DirectionalLight(0xf6ca7a, 1.65);
-    rimLight.position.set(5.4, 4.8, -3.4);
-    this.scene.add(rimLight);
+    // Crisp grazing rim backlight from top-right to sculpt folded carton bevels & metallic foils
+    this.rimLight = new THREE.DirectionalLight(0xffe1a8, 2.05);
+    this.rimLight.position.set(5.4, 4.6, -2.8);
+    this.scene.add(this.rimLight);
 
-    // Deep crimson studio fill from lower-left
-    const crimsonFill = new THREE.PointLight(0xb8162a, 1.35, 16, 1.8);
-    crimsonFill.position.set(-3.8, -1.8, 3.6);
-    this.scene.add(crimsonFill);
+    // Subtle front-lower studio bounce so artwork typography & couple portraits stay crystal-clear
+    const frontBounce = new THREE.DirectionalLight(0xfff8f0, 0.42);
+    frontBounce.position.set(1.2, -2.4, 7.2);
+    this.scene.add(frontBounce);
 
-    // Cool sapphire studio fill from right side so Ribbed & Scented edges gleam
-    const sapphireFill = new THREE.PointLight(0x2e58b8, 1.25, 16, 1.8);
-    sapphireFill.position.set(5.2, 0.8, 3.2);
-    this.scene.add(sapphireFill);
+    // Dynamic per-variety jewel-toned studio fill lights (lerp smoothly when switching varieties)
+    this.accentFillLeft = new THREE.PointLight(0xb8162a, 2.1, 18, 1.6);
+    this.accentFillLeft.position.set(-4.2, -1.6, 4.0);
+    this.scene.add(this.accentFillLeft);
 
-    // Studio softbox RectAreaLights on GPU only
+    this.accentFillRight = new THREE.PointLight(0xd8b46a, 1.75, 18, 1.6);
+    this.accentFillRight.position.set(5.0, 1.1, 3.6);
+    this.scene.add(this.accentFillRight);
+
+    // Studio softbox RectAreaLights on GPU only for long specular streaks across glossy packaging
     if (!this.isSoftwareGl) {
       RectAreaLightUniformsLib.init();
-      const softboxTop = new THREE.RectAreaLight(0xfff5e4, 1.45, 6.2, 2.0);
-      softboxTop.position.set(0.8, 4.8, 4.4);
-      softboxTop.lookAt(0.8, 0, 0);
+      const softboxTop = new THREE.RectAreaLight(0xfff7ea, 1.9, 6.8, 2.2);
+      softboxTop.position.set(0.6, 4.8, 4.6);
+      softboxTop.lookAt(0.6, 0, 0);
       this.scene.add(softboxTop);
 
-      const softboxRight = new THREE.RectAreaLight(0xe5c78a, 1.15, 3.6, 4.4);
-      softboxRight.position.set(5.6, 0.8, 2.8);
+      const softboxRight = new THREE.RectAreaLight(0xffe5b0, 1.45, 3.8, 4.6);
+      softboxRight.position.set(5.6, 0.9, 3.0);
       softboxRight.lookAt(0.6, 0, 0);
       this.scene.add(softboxRight);
     }
@@ -733,28 +1085,30 @@ export class KissStageScene {
     const box12H = 2.52;
     const box12D = 0.86;
 
-    const bodyGeom = new THREE.BoxGeometry(boxW, boxH, boxD);
-    const cavityGeom = new THREE.BoxGeometry(boxW * 0.94, 0.12, boxD * 0.86);
-    const lidMainGeom = new THREE.BoxGeometry(boxW * 0.99, 0.024, boxD);
-    const lidTabGeom = new THREE.BoxGeometry(boxW * 0.96, 0.18, 0.022);
-    const dustFlapGeom = new THREE.BoxGeometry(0.02, 0.22, boxD * 0.82);
+    const bodyGeom = buildBeveledCartonGeometry(boxW, boxH, boxD, 0.02);
+    const cavityGeom = new THREE.BoxGeometry(boxW * 0.93, 0.09, boxD * 0.84);
+    const lidMainGeom = new THREE.BoxGeometry(boxW * 0.985, 0.012, boxD);
+    const lidTabGeom = new THREE.BoxGeometry(boxW * 0.94, 0.12, 0.012);
+    const dustFlapGeom = new THREE.BoxGeometry(0.012, 0.16, boxD * 0.78);
     const hitProxy3Geom = new THREE.BoxGeometry(boxW * 1.08, boxH * 1.08, boxD * 1.9);
 
-    const body12Geom = new THREE.BoxGeometry(box12W, box12H, box12D);
-    const cavity12Geom = new THREE.BoxGeometry(box12W * 0.94, 0.16, box12D * 0.88);
-    const lid12MainGeom = new THREE.BoxGeometry(box12W * 0.99, 0.028, box12D);
-    const lid12TabGeom = new THREE.BoxGeometry(box12W * 0.96, 0.24, 0.024);
-    const dust12FlapGeom = new THREE.BoxGeometry(0.022, 0.28, box12D * 0.84);
-    const leaflet12Geom = new THREE.BoxGeometry(box12W * 0.84, 0.56, 0.024);
+    const body12Geom = buildBeveledCartonGeometry(box12W, box12H, box12D, 0.024);
+    const cavity12Geom = new THREE.BoxGeometry(box12W * 0.93, 0.11, box12D * 0.86);
+    const lid12MainGeom = new THREE.BoxGeometry(box12W * 0.985, 0.014, box12D);
+    const lid12TabGeom = new THREE.BoxGeometry(box12W * 0.94, 0.16, 0.014);
+    const dust12FlapGeom = new THREE.BoxGeometry(0.014, 0.2, box12D * 0.8);
+    const leaflet12Geom = new THREE.BoxGeometry(box12W * 0.8, 0.74, 0.018);
     const hitProxy12Geom = new THREE.BoxGeometry(box12W * 1.08, box12H * 1.08, box12D * 1.35);
 
-    const foilGeom = buildFoilPouchGeometry(0.8);
-    const innerFoil3Geom = buildFoilPouchGeometry(0.9);
+    const foilGeom = buildFoilPouchGeometry(0.84);
+    const innerFoil3Geom = buildFoilPouchGeometry(0.86);
     const innerFoil12Geom = buildFoilPouchGeometry(0.64);
-    const condomRimGeom = new THREE.TorusGeometry(0.295, 0.038, 20, 44);
-    const condomMembraneGeom = buildCondomMembraneGeometry();
-    const condomRibGeom = new THREE.TorusGeometry(0.265, 0.01, 10, 32);
-    const condomDotGeom = new THREE.SphereGeometry(0.015, 10, 10);
+    const condomRimGeom = buildRolledLatexRingGeometry();
+    const condomMembraneSmoothGeom = buildCondomMembraneGeometry(false);
+    const condomMembraneRibbedGeom = buildCondomMembraneGeometry(true);
+    const condomMeniscusGeom = new THREE.TorusGeometry(0.224, 0.012, 16, 48);
+    const condomDotGeom = new THREE.SphereGeometry(0.007, 10, 10);
+    const condomShadowGeom = new THREE.PlaneGeometry(0.68, 0.68);
 
     this.sharedGeometries.push(
       bodyGeom,
@@ -774,144 +1128,236 @@ export class KissStageScene {
       innerFoil3Geom,
       innerFoil12Geom,
       condomRimGeom,
-      condomMembraneGeom,
-      condomRibGeom,
+      condomMembraneSmoothGeom,
+      condomMembraneRibbedGeom,
+      condomMeniscusGeom,
       condomDotGeom,
+      condomShadowGeom,
     );
 
+    const innerPaperTex = createUncoatedPaperboardTexture();
+    const condomShadowTex = createCondomContactShadowTexture();
+    this.sharedTextures.push(innerPaperTex, condomShadowTex);
+
     const creamPaperMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#E8DEC9'),
-      roughness: 0.84,
-      metalness: 0.02,
-      envMapIntensity: 0.35,
+      color: 0xffffff,
+      map: innerPaperTex,
+      roughness: 0.94,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+    });
+    const condomShadowMat = new THREE.MeshBasicMaterial({
+      map: condomShadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.85,
     });
     const leafletPaperMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#F6F1E6'),
-      roughness: 0.9,
+      color: new THREE.Color('#EBE4D6'),
+      roughness: 0.92,
       metalness: 0.0,
-      envMapIntensity: 0.25,
+      envMapIntensity: 0.18,
     });
     const darkInteriorMat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color('#221310'),
-      roughness: 0.9,
-      metalness: 0.02,
-      envMapIntensity: 0.2,
+      color: new THREE.Color('#100607'),
+      roughness: 0.97,
+      metalness: 0.0,
+      envMapIntensity: 0.05,
     });
     const proxyMat = new THREE.MeshBasicMaterial({ visible: false });
-    this.sharedMaterials.push(creamPaperMat, leafletPaperMat, darkInteriorMat, proxyMat);
+    this.sharedMaterials.push(
+      creamPaperMat,
+      condomShadowMat,
+      leafletPaperMat,
+      darkInteriorMat,
+      proxyMat,
+    );
 
     PRODUCTS.forEach((product) => {
       const textures = createProductTextureBundle(product, maxAniso);
       const isGold = product.id === 'ultra-thin';
 
-      const makeFrontMat = (map: THREE.CanvasTexture) => {
-        const params: THREE.MeshPhysicalMaterialParameters = {
+      const makeFrontMat = (
+        map: THREE.CanvasTexture,
+        roughnessMap: THREE.CanvasTexture,
+        metalnessMap: THREE.CanvasTexture,
+        bumpMap: THREE.CanvasTexture,
+      ) =>
+        new THREE.MeshPhysicalMaterial({
           color: 0xffffff,
           map,
-          roughness: isGold ? 0.44 : 0.58,
-          metalness: isGold ? 0.22 : 0.04,
-          clearcoat: 0.08,
-          clearcoatRoughness: 0.48,
-          envMapIntensity: isGold ? 0.34 : 0.2,
-        };
-        if (textures.bumpMap) {
-          params.bumpMap = textures.bumpMap;
-          params.bumpScale = 0.024;
-        }
-        return new THREE.MeshPhysicalMaterial(params);
-      };
+          roughnessMap,
+          metalnessMap,
+          bumpMap,
+          bumpScale: product.hasTactileDots ? 0.036 : isGold ? 0.028 : 0.018,
+          roughness: 1.0,
+          metalness: 1.0,
+          clearcoat: isGold ? 0.22 : 0.12,
+          clearcoatRoughness: isGold ? 0.26 : 0.42,
+          envMapIntensity: isGold ? 0.86 : 0.38,
+        });
 
-      const frontMat3 = makeFrontMat(textures.frontMap);
-      const frontMat12 = makeFrontMat(textures.frontMap12);
+      const frontMat3 = makeFrontMat(
+        textures.frontMap,
+        textures.frontRoughnessMap,
+        textures.frontMetalnessMap,
+        textures.frontBumpMap,
+      );
+      const frontMat12 = makeFrontMat(
+        textures.frontMap12,
+        textures.frontRoughnessMap12,
+        textures.frontMetalnessMap12,
+        textures.frontBumpMap12,
+      );
 
       const backMat = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         map: textures.backMap,
-        roughness: isGold ? 0.36 : 0.44,
-        metalness: isGold ? 0.26 : 0.06,
-        clearcoat: 0.18,
-        envMapIntensity: 0.38,
+        roughness: isGold ? 0.34 : 0.48,
+        metalness: isGold ? 0.46 : 0.06,
+        clearcoat: 0.14,
+        clearcoatRoughness: 0.38,
+        envMapIntensity: isGold ? 0.82 : 0.38,
       });
 
-      const sideMat = new THREE.MeshStandardMaterial({
+      const sideMat = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         map: textures.sideMap,
-        roughness: isGold ? 0.38 : 0.46,
-        metalness: isGold ? 0.24 : 0.05,
-        envMapIntensity: 0.38,
+        roughness: isGold ? 0.34 : 0.46,
+        metalness: isGold ? 0.48 : 0.06,
+        clearcoat: 0.14,
+        clearcoatRoughness: 0.36,
+        envMapIntensity: isGold ? 0.84 : 0.4,
       });
 
-      const sideMat12 = new THREE.MeshStandardMaterial({
+      const sideMat12 = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         map: textures.sideMap12,
-        roughness: isGold ? 0.38 : 0.46,
-        metalness: isGold ? 0.24 : 0.05,
-        envMapIntensity: 0.38,
+        roughness: isGold ? 0.34 : 0.46,
+        metalness: isGold ? 0.48 : 0.06,
+        clearcoat: 0.14,
+        clearcoatRoughness: 0.36,
+        envMapIntensity: isGold ? 0.84 : 0.4,
       });
 
-      const topMat3 = new THREE.MeshStandardMaterial({
+      const topMat3 = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         map: textures.topMap,
-        roughness: 0.44,
-        metalness: isGold ? 0.22 : 0.05,
-        envMapIntensity: 0.38,
+        roughness: isGold ? 0.38 : 0.54,
+        metalness: isGold ? 0.42 : 0.05,
+        clearcoat: 0.08,
+        clearcoatRoughness: 0.45,
+        envMapIntensity: isGold ? 0.65 : 0.28,
       });
 
-      const topMat12 = new THREE.MeshStandardMaterial({
+      const topMat12 = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         map: textures.topMap12,
-        roughness: 0.44,
-        metalness: isGold ? 0.22 : 0.05,
-        envMapIntensity: 0.38,
+        roughness: isGold ? 0.38 : 0.54,
+        metalness: isGold ? 0.42 : 0.05,
+        clearcoat: 0.08,
+        clearcoatRoughness: 0.45,
+        envMapIntensity: isGold ? 0.65 : 0.28,
       });
 
       const foilMat = new THREE.MeshPhysicalMaterial({
         color: 0xffffff,
         map: textures.foilMap,
         bumpMap: textures.foilBumpMap,
-        bumpScale: 0.026,
-        roughness: 0.2,
-        metalness: 0.76,
-        clearcoat: 0.6,
-        clearcoatRoughness: 0.16,
-        envMapIntensity: 1.15,
+        bumpScale: 0.015,
+        roughnessMap: textures.foilRoughnessMap,
+        roughness: 1.0,
+        metalness: 0.88,
+        clearcoat: 0.08,
+        clearcoatRoughness: 0.28,
+        envMapIntensity: 1.16,
       });
 
-      // Variety-specific translucent silky latex materials for the actual condoms
-      const latexTint =
-        product.id === 'ultra-thin'
-          ? '#FAF0DE'
-          : product.id === 'ribbed'
-            ? '#ECEBFF'
-            : product.id === 'scented'
-              ? '#FAD7EA'
-              : '#F8E6DB';
+      // Photorealistic sheer honey-ivory natural rubber latex materials enhanced with our custom
+      // Fresnel optical thickness + amber core absorption + pinpoint wet silicone specular GLSL shader
+      const latexSubsurface =
+        product.id === 'scented' ? '#C45B84' : '#B98A4E';
 
       const condomRimMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(latexTint),
-        roughness: 0.14,
-        metalness: 0.04,
+        color: 0xffffff,
+        map: textures.latexRimColorMap,
+        bumpMap: textures.latexBumpMap,
+        bumpScale: 0.01,
+        roughnessMap: textures.latexRoughnessMap,
+        roughness: 1.0,
+        metalness: 0.0,
         transparent: true,
-        opacity: product.id === 'ultra-thin' ? 0.68 : 0.78,
+        opacity: product.id === 'ultra-thin' ? 0.62 : 0.68,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.05,
-        sheen: 0.65,
-        sheenColor: new THREE.Color('#FFF8F0'),
-        envMapIntensity: 1.55,
+        clearcoatRoughness: 0.018,
+        sheen: 0.16,
+        sheenRoughness: 0.3,
+        sheenColor: new THREE.Color('#FFFBF5'),
+        envMapIntensity: 0.92,
+      });
+      enhanceTranslucentLatexMaterial(condomRimMat, {
+        cacheKey: `kiss-latex-rim-${product.id}`,
+        isRim: true,
+        sssColorHex: latexSubsurface,
+        baseAlphaMin: product.id === 'ultra-thin' ? 0.56 : 0.62,
+        fresnelAlphaBoost: 0.34,
+        specStrength: 1.25,
       });
 
       const condomMembraneMat = new THREE.MeshPhysicalMaterial({
-        color: new THREE.Color(latexTint),
-        roughness: 0.08,
-        metalness: 0.02,
+        color: 0xffffff,
+        map: textures.latexMembraneColorMap,
+        alphaMap: textures.latexMembraneAlphaMap,
+        bumpMap: textures.latexBumpMap,
+        bumpScale: product.hasTactileDots ? 0.012 : 0.005,
+        roughnessMap: textures.latexRoughnessMap,
+        roughness: 1.0,
+        metalness: 0.0,
+        transmission: this.isSoftwareGl ? 0 : product.id === 'ultra-thin' ? 0.42 : 0.32,
+        ior: 1.47,
+        thickness: 0.08,
         transparent: true,
-        opacity: product.id === 'ultra-thin' ? 0.34 : 0.46,
+        opacity: 0.85,
         clearcoat: 1.0,
-        clearcoatRoughness: 0.04,
+        clearcoatRoughness: 0.015,
+        sheen: 0.14,
+        sheenColor: new THREE.Color('#FFFFFF'),
         side: THREE.DoubleSide,
         depthWrite: false,
-        envMapIntensity: 1.65,
+        envMapIntensity: 0.96,
       });
+      enhanceTranslucentLatexMaterial(condomMembraneMat, {
+        cacheKey: `kiss-latex-mem-${product.id}`,
+        isRim: false,
+        sssColorHex: latexSubsurface,
+        baseAlphaMin: product.id === 'ultra-thin' ? 0.13 : 0.17,
+        fresnelAlphaBoost: 0.72,
+        specStrength: 1.35,
+      });
+
+      const condomMeniscusMat = new THREE.MeshPhysicalMaterial({
+        color: new THREE.Color(product.id === 'scented' ? '#FCE4EE' : '#FFFBF3'),
+        roughness: 0.03,
+        metalness: 0.02,
+        transparent: true,
+        opacity: 0.36,
+        clearcoat: 1.0,
+        clearcoatRoughness: 0.01,
+        depthWrite: false,
+        envMapIntensity: 1.5,
+      });
+
+      const leafletPrintedMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        map: textures.leafletMap,
+        roughness: 0.9,
+        metalness: 0.0,
+        envMapIntensity: 0.16,
+      });
+
+      const activeMembraneGeom = product.hasTactileDots
+        ? condomMembraneRibbedGeom
+        : condomMembraneSmoothGeom;
 
       this.sharedMaterials.push(
         frontMat3,
@@ -924,6 +1370,8 @@ export class KissStageScene {
         foilMat,
         condomRimMat,
         condomMembraneMat,
+        condomMeniscusMat,
+        leafletPrintedMat,
       );
 
       const root = new THREE.Group();
@@ -948,8 +1396,8 @@ export class KissStageScene {
       body3Mesh.receiveShadow = !this.isSoftwareGl;
       pack3Group.add(body3Mesh);
 
-      const cavityMesh = new THREE.Mesh(cavityGeom, creamPaperMat);
-      cavityMesh.position.set(0, boxH * 0.5 - 0.05, 0);
+      const cavityMesh = new THREE.Mesh(cavityGeom, darkInteriorMat);
+      cavityMesh.position.set(0, boxH * 0.5 - 0.045, 0);
       pack3Group.add(cavityMesh);
 
       const lidPivot = new THREE.Group();
@@ -962,22 +1410,22 @@ export class KissStageScene {
         creamPaperMat,
         creamPaperMat,
       ]);
-      lidPanel.position.set(0, 0.012, boxD * 0.5);
+      lidPanel.position.set(0, 0.006, boxD * 0.5);
       lidPivot.add(lidPanel);
 
       const lidTab = new THREE.Mesh(lidTabGeom, creamPaperMat);
-      lidTab.position.set(0, -0.09, boxD + 0.02);
-      lidTab.rotation.x = 0.22;
+      lidTab.position.set(0, -0.045, boxD + 0.01);
+      lidTab.rotation.x = 0.72;
       lidPivot.add(lidTab);
       pack3Group.add(lidPivot);
 
       const dustFlapLeft = new THREE.Mesh(dustFlapGeom, creamPaperMat);
-      dustFlapLeft.position.set(-boxW * 0.48, boxH * 0.5 + 0.06, 0);
+      dustFlapLeft.position.set(-boxW * 0.48, boxH * 0.5 + 0.04, 0);
       dustFlapLeft.rotation.z = 0.45;
       pack3Group.add(dustFlapLeft);
 
       const dustFlapRight = new THREE.Mesh(dustFlapGeom, creamPaperMat);
-      dustFlapRight.position.set(boxW * 0.48, boxH * 0.5 + 0.06, 0);
+      dustFlapRight.position.set(boxW * 0.48, boxH * 0.5 + 0.04, 0);
       dustFlapRight.rotation.z = -0.45;
       pack3Group.add(dustFlapRight);
 
@@ -994,16 +1442,19 @@ export class KissStageScene {
       // Sculpted translucent rolled condom rising gently out of the slim 3-pack pocket mouth
       const condomInside3 = buildSculptedCondom(
         condomRimGeom,
-        condomMembraneGeom,
-        condomRibGeom,
+        activeMembraneGeom,
+        condomMeniscusGeom,
         condomDotGeom,
+        condomShadowGeom,
         condomRimMat,
         condomMembraneMat,
+        condomMeniscusMat,
+        condomShadowMat,
         product.hasTactileDots,
       );
-      condomInside3.scale.setScalar(0.74);
-      condomInside3.position.set(-0.18, boxH * 0.62, 0.14);
-      condomInside3.rotation.set(1.0, 0.2, 0.16);
+      condomInside3.scale.setScalar(0.84);
+      condomInside3.position.set(-0.22, boxH * 0.64, 0.22);
+      condomInside3.rotation.set(0.76, 0.24, 0.16);
       pack3Group.add(condomInside3);
 
       const hitProxy3 = new THREE.Mesh(hitProxy3Geom, proxyMat);
@@ -1030,7 +1481,7 @@ export class KissStageScene {
       body12Mesh.receiveShadow = !this.isSoftwareGl;
       pack12Group.add(body12Mesh);
 
-      const cavity12Mesh = new THREE.Mesh(cavity12Geom, creamPaperMat);
+      const cavity12Mesh = new THREE.Mesh(cavity12Geom, darkInteriorMat);
       cavity12Mesh.position.set(0, box12H * 0.5 - 0.05, 0);
       pack12Group.add(cavity12Mesh);
 
@@ -1044,22 +1495,22 @@ export class KissStageScene {
         creamPaperMat,
         creamPaperMat,
       ]);
-      lid12Panel.position.set(0, 0.014, box12D * 0.5);
+      lid12Panel.position.set(0, 0.007, box12D * 0.5);
       lid12Pivot.add(lid12Panel);
 
       const lid12Tab = new THREE.Mesh(lid12TabGeom, creamPaperMat);
-      lid12Tab.position.set(0, -0.095, box12D + 0.02);
-      lid12Tab.rotation.x = 0.22;
+      lid12Tab.position.set(0, -0.055, box12D + 0.01);
+      lid12Tab.rotation.x = 0.72;
       lid12Pivot.add(lid12Tab);
       pack12Group.add(lid12Pivot);
 
       const dust12FlapLeft = new THREE.Mesh(dust12FlapGeom, creamPaperMat);
-      dust12FlapLeft.position.set(-box12W * 0.48, box12H * 0.5 + 0.06, 0);
+      dust12FlapLeft.position.set(-box12W * 0.48, box12H * 0.5 + 0.04, 0);
       dust12FlapLeft.rotation.z = 0.45;
       pack12Group.add(dust12FlapLeft);
 
       const dust12FlapRight = new THREE.Mesh(dust12FlapGeom, creamPaperMat);
-      dust12FlapRight.position.set(box12W * 0.48, box12H * 0.5 + 0.06, 0);
+      dust12FlapRight.position.set(box12W * 0.48, box12H * 0.5 + 0.04, 0);
       dust12FlapRight.rotation.z = -0.45;
       pack12Group.add(dust12FlapRight);
 
@@ -1079,8 +1530,15 @@ export class KissStageScene {
         }
       }
 
-      // Folded ivory instruction leaflet tucked neatly behind the back foil row (real 12-pack detail)
-      const leaflet12Mesh = new THREE.Mesh(leaflet12Geom, leafletPaperMat);
+      // Folded printed medical instruction leaflet tucked neatly behind the back foil row (real 12-pack detail)
+      const leaflet12Mesh = new THREE.Mesh(leaflet12Geom, [
+        leafletPaperMat,
+        leafletPaperMat,
+        leafletPaperMat,
+        leafletPaperMat,
+        leafletPrintedMat,
+        leafletPrintedMat,
+      ]);
       leaflet12Mesh.position.set(0, box12H * 0.54, -0.35);
       leaflet12Mesh.rotation.x = -0.06;
       pack12Group.add(leaflet12Mesh);
@@ -1088,16 +1546,19 @@ export class KissStageScene {
       // Sculpted rolled condom emerging from the front of the deep 12-pack box
       const condomInside12 = buildSculptedCondom(
         condomRimGeom,
-        condomMembraneGeom,
-        condomRibGeom,
+        activeMembraneGeom,
+        condomMeniscusGeom,
         condomDotGeom,
+        condomShadowGeom,
         condomRimMat,
         condomMembraneMat,
+        condomMeniscusMat,
+        condomShadowMat,
         product.hasTactileDots,
       );
-      condomInside12.scale.setScalar(0.84);
-      condomInside12.position.set(0.28, box12H * 0.6, 0.34);
-      condomInside12.rotation.set(0.96, -0.2, -0.14);
+      condomInside12.scale.setScalar(0.92);
+      condomInside12.position.set(0.28, box12H * 0.62, 0.38);
+      condomInside12.rotation.set(0.74, -0.22, -0.14);
       pack12Group.add(condomInside12);
 
       const hitProxy12 = new THREE.Mesh(hitProxy12Geom, proxyMat);
@@ -1124,11 +1585,14 @@ export class KissStageScene {
       // Actual unwrapped silky translucent 3D condom emerging gracefully in front of foil pouch
       const heroCondom = buildSculptedCondom(
         condomRimGeom,
-        condomMembraneGeom,
-        condomRibGeom,
+        activeMembraneGeom,
+        condomMeniscusGeom,
         condomDotGeom,
+        condomShadowGeom,
         condomRimMat,
         condomMembraneMat,
+        condomMeniscusMat,
+        condomShadowMat,
         product.hasTactileDots,
       );
       heroCondom.position.set(-0.56, -0.96, 0.88);
@@ -1464,103 +1928,95 @@ export class KissStageScene {
 
     // 1) Sleek 3-Pack hinged lid (cleanly closed by default; opens smoothly when exploded)
     rig.lidPivot.rotation.x = -rig.currentLid3Angle;
-    const open3 = Math.min(1, rig.currentLid3Angle / 1.05);
-    rig.lidTab.visible = isHero && open3 > 0.16;
-    rig.cavityMesh.visible = isHero && open3 > 0.12;
-    rig.dustFlapLeft.visible = isHero && open3 > 0.14;
-    rig.dustFlapRight.visible = isHero && open3 > 0.14;
-    rig.dustFlapLeft.rotation.z = 0.25 + open3 * 0.58;
-    rig.dustFlapRight.rotation.z = -(0.25 + open3 * 0.58);
+    const open3 = Math.min(1, rig.currentLid3Angle / 1.45);
+    rig.lidTab.visible = isHero && open3 > 0.14;
+    rig.cavityMesh.visible = isHero && open3 > 0.1;
+    rig.dustFlapLeft.visible = isHero && open3 > 0.12;
+    rig.dustFlapRight.visible = isHero && open3 > 0.12;
+    rig.dustFlapLeft.rotation.z = 0.32 + open3 * 0.72;
+    rig.dustFlapRight.rotation.z = -(0.32 + open3 * 0.72);
 
-    const showInner3 = isHero && rig.pack3Group.visible && open3 > 0.16;
+    const showInner3 = isHero && rig.pack3Group.visible && open3 > 0.14;
     rig.innerFoils3.forEach((pouch, i) => {
       pouch.visible = showInner3;
       if (showInner3) {
-        const stackStepY = i * (0.11 + explodeLift * 0.14);
-        const slightFanX = (i - 1) * (0.065 + explodeLift * 0.16);
+        const fanX = (i - 1) * (0.2 + explodeLift * 0.28);
+        const stackStepY = (2 - i) * 0.06 + (i === 1 ? 0.09 : 0);
         pouch.position.set(
-          slightFanX,
-          box3H * 0.34 + open3 * (0.28 + stackStepY) + explodeLift * 0.34,
-          (1 - i) * (0.06 + explodeLift * 0.03) - 0.02,
+          fanX,
+          box3H * 0.34 + open3 * (0.38 + stackStepY) + explodeLift * 0.34,
+          (1 - i) * 0.065 + 0.02,
         );
-        pouch.rotation.set(0.03, 0, (1 - i) * (0.05 + explodeLift * 0.1));
+        pouch.rotation.set(0.08, 0, (1 - i) * 0.14);
       }
     });
 
     rig.condomInside3.visible = showInner3;
     if (showInner3) {
-      const float3 = this.prefersReducedMotion ? 0 : Math.sin(t * 1.4) * 0.025;
-      rig.condomInside3.scale.setScalar(0.76);
+      const float3 = this.prefersReducedMotion ? 0 : Math.sin(t * 1.4) * 0.022;
+      rig.condomInside3.scale.setScalar(0.95);
       rig.condomInside3.position.set(
-        -0.2 - explodeLift * 0.14,
-        box3H * 0.42 + open3 * 0.36 + explodeLift * 0.4 + float3,
-        0.18,
+        -0.32 - explodeLift * 0.1,
+        box3H * 0.44 + open3 * 0.44 + explodeLift * 0.34 + float3,
+        0.34,
       );
-      rig.condomInside3.rotation.set(1.04, 0.24 + Math.sin(t * 0.7) * 0.08, 0.14);
+      rig.condomInside3.rotation.set(0.56, -0.26 + Math.sin(t * 0.7) * 0.08, 0.16);
     }
 
-    // 2) Tall, deep 12-Pack hinged lid + 2x3 multi-row foils + leaflet (opens when exploded)
+    // 2) Tall, deep 12-Pack hinged lid + 2x3 multi-row foils + printed medical leaflet
     rig.lid12Pivot.rotation.x = -rig.currentLid12Angle;
-    const open12 = Math.min(1, rig.currentLid12Angle / 1.05);
-    rig.lid12Tab.visible = isHero && open12 > 0.16;
-    rig.cavity12Mesh.visible = isHero && open12 > 0.12;
-    rig.dust12FlapLeft.visible = isHero && open12 > 0.14;
-    rig.dust12FlapRight.visible = isHero && open12 > 0.14;
-    rig.dust12FlapLeft.rotation.z = 0.25 + open12 * 0.58;
-    rig.dust12FlapRight.rotation.z = -(0.25 + open12 * 0.58);
+    const open12 = Math.min(1, rig.currentLid12Angle / 1.45);
+    rig.lid12Tab.visible = isHero && open12 > 0.14;
+    rig.cavity12Mesh.visible = isHero && open12 > 0.1;
+    rig.dust12FlapLeft.visible = isHero && open12 > 0.12;
+    rig.dust12FlapRight.visible = isHero && open12 > 0.12;
+    rig.dust12FlapLeft.rotation.z = 0.32 + open12 * 0.72;
+    rig.dust12FlapRight.rotation.z = -(0.32 + open12 * 0.72);
 
-    const showInner12 = isHero && rig.pack12Group.visible && open12 > 0.16;
+    const showInner12 = isHero && rig.pack12Group.visible && open12 > 0.14;
     rig.innerFoils12.forEach((pouch, idx) => {
       pouch.visible = showInner12;
       if (showInner12) {
         const row = Math.floor(idx / 2);
         const col = idx % 2;
-        const spreadX = (col - 0.5) * (0.72 + explodeLift * 0.22);
-        const rowLift = row * (0.11 + explodeLift * 0.12);
+        const spreadX = (col - 0.5) * (0.76 + explodeLift * 0.2);
+        const rowLift = row * 0.12;
         pouch.position.set(
           spreadX,
-          box12H * 0.36 + open12 * (0.28 + rowLift) + explodeLift * 0.42,
-          0.22 - row * 0.22,
+          box12H * 0.38 + open12 * (0.34 + rowLift) + explodeLift * 0.32,
+          0.26 - row * 0.2,
         );
-        pouch.rotation.set(0.03, 0, (0.5 - col) * (0.06 + explodeLift * 0.08));
+        pouch.rotation.set(0.08, 0, (0.5 - col) * 0.1);
       }
     });
 
     rig.leaflet12Mesh.visible = showInner12;
     if (showInner12) {
       rig.leaflet12Mesh.position.set(
-        0,
-        box12H * 0.42 + open12 * 0.34 + explodeLift * 0.36,
-        -0.36,
+        -0.1,
+        box12H * 0.36 + open12 * 0.42 + explodeLift * 0.22,
+        -0.3,
       );
-      rig.leaflet12Mesh.rotation.x = -0.08;
+      rig.leaflet12Mesh.rotation.set(-0.04, 0.04, 0.05);
     }
 
     rig.condomInside12.visible = showInner12;
     if (showInner12) {
-      const float12 = this.prefersReducedMotion ? 0 : Math.cos(t * 1.3 + 0.8) * 0.028;
-      rig.condomInside12.scale.setScalar(0.84);
+      const float12 = this.prefersReducedMotion ? 0 : Math.cos(t * 1.3 + 0.8) * 0.024;
+      rig.condomInside12.scale.setScalar(1.0);
       rig.condomInside12.position.set(
-        0.26 + explodeLift * 0.16,
-        box12H * 0.42 + open12 * 0.37 + explodeLift * 0.44 + float12,
-        0.34,
+        0.34 + explodeLift * 0.12,
+        box12H * 0.46 + open12 * 0.44 + explodeLift * 0.36 + float12,
+        0.46,
       );
-      rig.condomInside12.rotation.set(0.98, -0.2 + Math.cos(t * 0.7) * 0.08, -0.14);
+      rig.condomInside12.rotation.set(0.56, -0.28 + Math.cos(t * 0.7) * 0.08, -0.14);
     }
 
-    // 3) Authentic floating metallic foil pouches tucked below the cascading cartons (matches reference)
-    //    Classic Red (0): crimson foil lower-left; Ultra Thin (1): gold foil lower-center;
-    //    Scented (3): plum foil lower-right; Ribbed (2): sapphire foil shown when active.
-    const bob1 = this.prefersReducedMotion ? 0 : Math.sin(t * 1.35 + rigIdx) * 0.045;
+    // 3) Authentic floating metallic foil pouches tucked below the cascading cartons
     const bob2 = this.prefersReducedMotion ? 0 : Math.cos(t * 1.2 + rigIdx * 1.4) * 0.045;
 
-    // Upper foil only reveals in exploded inspection mode so closed cartons stay museum-clean
-    rig.foilTop.visible = isHero && this.state.exploded;
-    if (rig.foilTop.visible) {
-      rig.foilTop.scale.setScalar(0.84);
-      rig.foilTop.position.set(-1.12, 1.16 + bob1, 0.38);
-      rig.foilTop.rotation.set(0.14, 0.22, 0.3);
-    }
+    // Keep upper-left foil hidden so the opened carton mouth and its inner foils take clean focus
+    rig.foilTop.visible = false;
 
     const showCascadeFoil = this.isCompactViewport
       ? isHero
@@ -1572,42 +2028,48 @@ export class KissStageScene {
         rig.foilBottom.scale.setScalar(0.86);
         rig.foilBottom.position.set(-0.88, -1.04 + bob2, 0.38);
         rig.foilBottom.rotation.set(-0.08, 0.16, 0.24);
+      } else if (isHero && this.state.exploded) {
+        // Consistent lower-left macro foil framing for whichever variety is opened in center spotlight
+        rig.foilBottom.scale.setScalar(0.9);
+        rig.foilBottom.position.set(-1.04, -0.78 + bob2, 0.44);
+        rig.foilBottom.rotation.set(-0.08, 0.16, 0.18);
       } else if (rigIdx === 0) {
         // Crimson foil pouch tucked cleanly below-left of Classic Red
         rig.foilBottom.scale.setScalar(0.94);
-        rig.foilBottom.position.set(-1.05, -0.84 + bob2, -0.14);
+        rig.foilBottom.position.set(-1.02, -0.92 + bob2, 0.26);
         rig.foilBottom.rotation.set(-0.08, 0.14, 0.18);
       } else if (rigIdx === 1) {
-        // Champagne gold foil pouch floating cleanly in lower-center gap clear of bottom tabs
-        rig.foilBottom.scale.setScalar(0.94);
-        rig.foilBottom.position.set(-0.22, -1.88 + bob2, 0.84);
-        rig.foilBottom.rotation.set(-0.06, 0.16, 0.24);
+        // Champagne gold foil pouch floating cleanly in the lower-center gap clear of Classic Red
+        rig.foilBottom.scale.setScalar(0.92);
+        rig.foilBottom.position.set(0.06, -1.78 + bob2, isHero ? 0.86 : 0.34);
+        rig.foilBottom.rotation.set(-0.06, 0.16, 0.2);
       } else if (rigIdx === 3) {
         // Plum-magenta foil pouch floating cleanly below Scented
-        rig.foilBottom.scale.setScalar(0.96);
-        rig.foilBottom.position.set(0.24, -1.42 + bob2, 0.62);
+        rig.foilBottom.scale.setScalar(0.94);
+        rig.foilBottom.position.set(0.24, -1.38 + bob2, isHero ? 0.74 : 0.48);
         rig.foilBottom.rotation.set(-0.08, 0.12, -0.22);
       } else {
         // Sapphire foil pouch when Ribbed & Dotted is active
         rig.foilBottom.scale.setScalar(0.88);
-        rig.foilBottom.position.set(-0.18, -1.24 + bob2, 0.44);
+        rig.foilBottom.position.set(-0.14, -1.28 + bob2, 0.56);
         rig.foilBottom.rotation.set(-0.06, 0.14, 0.18);
       }
     }
 
-    // Tasteful, delicate silky translucent rolled latex condom floating beside active foil pouch
-    rig.heroCondom.visible = isHero;
-    if (isHero) {
-      const condomBob = this.prefersReducedMotion ? 0 : Math.sin(t * 1.3 + 1.5) * 0.035;
-      rig.heroCondom.scale.setScalar(this.isCompactViewport ? 0.64 : 0.58);
-      const cx = rig.foilBottom.position.x + (rigIdx === 0 || rigIdx === 1 ? -0.48 : 0.44);
-      const cy = rig.foilBottom.position.y + (rigIdx === 1 ? 0.04 : -0.06) + condomBob;
-      const cz = rig.foilBottom.position.z + 0.34;
+    // Photorealistic rolled natural latex condom beside active foil pouch (hidden when pack is open
+    // so only the single unwrapped condom emerging from the open carton is shown)
+    rig.heroCondom.visible = isHero && !this.state.exploded;
+    if (rig.heroCondom.visible) {
+      const condomBob = this.prefersReducedMotion ? 0 : Math.sin(t * 1.3 + 1.5) * 0.032;
+      rig.heroCondom.scale.setScalar(this.isCompactViewport ? 0.8 : 0.78);
+      const cx = rig.foilBottom.position.x + (rigIdx === 0 ? -0.46 : 0.5);
+      const cy = rig.foilBottom.position.y + (rigIdx === 1 ? -0.02 : -0.08) + condomBob;
+      const cz = rig.foilBottom.position.z + 0.4;
       rig.heroCondom.position.set(cx, cy, cz);
       rig.heroCondom.rotation.set(
-        1.08 + Math.sin(t * 0.7) * 0.06,
-        -0.16 + Math.cos(t * 0.6) * 0.12,
-        0.22,
+        0.58 + Math.sin(t * 0.7) * 0.05,
+        -0.28 + Math.cos(t * 0.6) * 0.1,
+        0.16,
       );
     }
   }
@@ -1653,11 +2115,25 @@ export class KissStageScene {
       this.isCompactViewport,
     );
 
-    // Smooth background fog tint per variety
+    // Smooth background fog, studio bounce lighting & silk ribbon atmosphere shift per variety
+    const colorLerp = 1 - Math.exp(-4.5 * clampedDt);
     _targetBgColor.set(activeProduct.palette.bgTopHex);
-    this.bgColor.lerp(_targetBgColor, 1 - Math.exp(-4 * clampedDt));
+    this.bgColor.lerp(_targetBgColor, colorLerp);
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(this.bgColor);
+    }
+
+    this.targetLightLeft.set(activeProduct.palette.ribbonPrimaryHex);
+    this.targetLightRight.set(activeProduct.palette.accentHex);
+    this.targetHemiGround.set(activeProduct.palette.bgRadialHex);
+    this.accentFillLeft.color.lerp(this.targetLightLeft, colorLerp);
+    this.accentFillRight.color.lerp(this.targetLightRight, colorLerp);
+    this.hemiLight.groundColor.lerp(this.targetHemiGround, colorLerp);
+
+    // Harmonize the two main sweeping silk ribbons subtly with the active variety's color story
+    if (this.ribbons.length >= 2) {
+      this.ribbons[0].material.color.lerp(this.targetLightLeft, colorLerp * 0.55);
+      this.ribbons[1].material.color.lerp(this.targetLightLeft, colorLerp * 0.55);
     }
 
     // Smooth user 360° orbit damping
@@ -1678,7 +2154,7 @@ export class KissStageScene {
       this.state.exploded,
       this.isCompactViewport,
     );
-    const lambda = 6.2;
+    const lambda = this.state.exploded ? 8.4 : 6.2;
     this.packs.forEach((rig, idx) => {
       const slot = slots[idx];
       const hoverFloat = this.prefersReducedMotion
@@ -1710,40 +2186,44 @@ export class KissStageScene {
       const p3 = dual.pack3;
       const p12 = dual.pack12;
 
-      const s3 = dampValue(rig.pack3Group.scale.x, p3.scale, 8.2, clampedDt);
+      const s3 = dampValue(rig.pack3Group.scale.x, p3.scale, 14.0, clampedDt);
       rig.pack3Group.scale.setScalar(Math.max(0.001, s3));
       rig.pack3Group.visible = s3 > 0.03;
-      rig.pack3Group.position.x = dampValue(rig.pack3Group.position.x, p3.x, 7.2, clampedDt);
-      rig.pack3Group.position.y = dampValue(rig.pack3Group.position.y, p3.y, 7.2, clampedDt);
-      rig.pack3Group.position.z = dampValue(rig.pack3Group.position.z, p3.z, 7.2, clampedDt);
-      rig.pack3Group.rotation.x = dampValue(rig.pack3Group.rotation.x, p3.rotX, 7.2, clampedDt);
-      rig.pack3Group.rotation.y = dampValue(rig.pack3Group.rotation.y, p3.rotY, 7.2, clampedDt);
-      rig.pack3Group.rotation.z = dampValue(rig.pack3Group.rotation.z, p3.rotZ, 7.2, clampedDt);
+      rig.pack3Group.position.x = dampValue(rig.pack3Group.position.x, p3.x, 10.5, clampedDt);
+      rig.pack3Group.position.y = dampValue(rig.pack3Group.position.y, p3.y, 10.5, clampedDt);
+      rig.pack3Group.position.z = dampValue(rig.pack3Group.position.z, p3.z, 10.5, clampedDt);
+      rig.pack3Group.rotation.x = dampValue(rig.pack3Group.rotation.x, p3.rotX, 10.5, clampedDt);
+      rig.pack3Group.rotation.y = dampValue(rig.pack3Group.rotation.y, p3.rotY, 10.5, clampedDt);
+      rig.pack3Group.rotation.z = dampValue(rig.pack3Group.rotation.z, p3.rotZ, 10.5, clampedDt);
 
-      const s12 = dampValue(rig.pack12Group.scale.x, p12.scale, 8.2, clampedDt);
+      const s12 = dampValue(rig.pack12Group.scale.x, p12.scale, 14.0, clampedDt);
       rig.pack12Group.scale.setScalar(Math.max(0.001, s12));
       rig.pack12Group.visible = s12 > 0.03;
-      rig.pack12Group.position.x = dampValue(rig.pack12Group.position.x, p12.x, 7.2, clampedDt);
-      rig.pack12Group.position.y = dampValue(rig.pack12Group.position.y, p12.y, 7.2, clampedDt);
-      rig.pack12Group.position.z = dampValue(rig.pack12Group.position.z, p12.z, 7.2, clampedDt);
-      rig.pack12Group.rotation.x = dampValue(rig.pack12Group.rotation.x, p12.rotX, 7.2, clampedDt);
-      rig.pack12Group.rotation.y = dampValue(rig.pack12Group.rotation.y, p12.rotY, 7.2, clampedDt);
-      rig.pack12Group.rotation.z = dampValue(rig.pack12Group.rotation.z, p12.rotZ, 7.2, clampedDt);
+      rig.pack12Group.position.x = dampValue(rig.pack12Group.position.x, p12.x, 10.5, clampedDt);
+      rig.pack12Group.position.y = dampValue(rig.pack12Group.position.y, p12.y, 10.5, clampedDt);
+      rig.pack12Group.position.z = dampValue(rig.pack12Group.position.z, p12.z, 10.5, clampedDt);
+      rig.pack12Group.rotation.x = dampValue(rig.pack12Group.rotation.x, p12.rotX, 10.5, clampedDt);
+      rig.pack12Group.rotation.y = dampValue(rig.pack12Group.rotation.y, p12.rotY, 10.5, clampedDt);
+      rig.pack12Group.rotation.z = dampValue(rig.pack12Group.rotation.z, p12.rotZ, 10.5, clampedDt);
 
+      const lidLambda = slot.isHero ? 12.5 : 24.0;
       rig.currentLid3Angle = dampValue(
         rig.currentLid3Angle,
         slot.isHero ? p3.lidOpenAngle : 0,
-        5.8,
+        lidLambda,
         clampedDt,
       );
+      if (!slot.isHero && rig.currentLid3Angle < 0.025) rig.currentLid3Angle = 0;
+
       rig.currentLid12Angle = dampValue(
         rig.currentLid12Angle,
         slot.isHero ? p12.lidOpenAngle : 0,
-        5.8,
+        lidLambda,
         clampedDt,
       );
+      if (!slot.isHero && rig.currentLid12Angle < 0.025) rig.currentLid12Angle = 0;
 
-      rig.currentFoilSpread = dampValue(rig.currentFoilSpread, slot.foilSpread, 5.2, clampedDt);
+      rig.currentFoilSpread = dampValue(rig.currentFoilSpread, slot.foilSpread, 5.8, clampedDt);
       this.applyRigArticulation(rig, idx, slot.isHero, t);
     });
 
@@ -2029,6 +2509,7 @@ export class KissStageScene {
     });
     this.sharedGeometries.forEach((g) => g.dispose());
     this.sharedMaterials.forEach((m) => m.dispose());
+    this.sharedTextures.forEach((t) => t.dispose());
     this.scene.environment?.dispose();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {

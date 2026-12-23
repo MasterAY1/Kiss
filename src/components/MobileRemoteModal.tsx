@@ -127,7 +127,7 @@ export function MobileRemoteModal({
               </p>
               <p className="mt-1.5 text-xs leading-relaxed text-[#F5EFE6]/72">
                 Tilt your phone to turn the 3D pack, swipe left or right to switch
-                varieties, and swipe up to open the box.
+                varieties, and slide the gold bar to add packs straight to your bag.
               </p>
 
               {lastGestureLabel && (
@@ -212,20 +212,25 @@ export function MobileRemoteModal({
                 </button>
 
                 <a
-                  href={pairUrl || '#'}
+                  href={pairUrl || undefined}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center justify-center gap-2 rounded-full border border-[#E0C38A]/45 bg-[#E0C38A]/12 px-3 py-2.5 text-[11px] font-medium tracking-[0.12em] uppercase text-[#F6E4BE] transition-colors hover:bg-[#E0C38A]/22"
+                  aria-disabled={!pairUrl}
+                  className={`inline-flex items-center justify-center gap-2 rounded-full border border-[#E0C38A]/45 bg-[#E0C38A]/12 px-3 py-2.5 text-[11px] font-medium tracking-[0.12em] uppercase text-[#F6E4BE] transition-colors hover:bg-[#E0C38A]/22 ${
+                    !pairUrl ? 'pointer-events-none opacity-50' : ''
+                  }`}
                 >
                   <span>Open Remote</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               </div>
 
-              <p className="mt-4 text-[11px] text-[#F5EFE6]/52">
-                {socketStatus === 'error'
-                  ? 'Connection paused. Reopening live link automatically...'
-                  : 'Waiting for your phone to connect...'}
+              <p className="mt-4 text-[11px] text-[#F5EFE6]/55">
+                {socketStatus === 'ready'
+                  ? 'Ready to pair. Scan the code or tap Open Remote.'
+                  : socketStatus === 'error'
+                    ? 'Reconnecting live link automatically...'
+                    : 'Preparing live pairing link...'}
               </p>
             </div>
           )}
